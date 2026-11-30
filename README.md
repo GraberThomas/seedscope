@@ -109,6 +109,7 @@ Seuls les trackers qui ont une clé sont interrogés, chacun leur tour, une fois
 | `SEEDSCOPE_ACCOUNT_TR4KER_KEY` | TR4KER | `GET /api/me?apikey=…` (la clé Torznab suffit) |
 | `SEEDSCOPE_ACCOUNT_V3X_KEY` | V3X | `GET https://api.v3x.club/api/me`, en-tête `Bearer` |
 | `SEEDSCOPE_ACCOUNT_C411_KEY` | C411 | `GET /api/user/profile`, en-tête `Bearer` : il faut une clé autorisant la lecture du profil, la clé Torznab ne suffit pas |
+| `SEEDSCOPE_ACCOUNT_ASTRA_KEY` | AstraTorrent | `GET /api/user.php?apikey=…` (la clé Torznab, qui est aussi la passkey, suffit). Site 100 % freeleech sans ratio exigé : pas de marge, karma et contrats affichés à côté |
 | `SEEDSCOPE_ACCOUNT_PROXY` | tous | Proxy HTTP de sortie, par exemple celui de gluetun (`http://gluetun:8888`) pour passer par le VPN. Vide : connexion directe |
 | `SEEDSCOPE_ACCOUNT_INTERVAL` | tous | Fréquence en secondes, 900 au minimum (`3600` par défaut) |
 

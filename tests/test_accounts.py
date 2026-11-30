@@ -42,6 +42,12 @@ C411 = {
         "downloaded": {"actual": 180747831505, "credit": 0, "total": 180747831505},
     },
 }
+ASTRA = {
+    "status": "success", "id": 1, "username": "someone", "role": "Membre", "karma": 500,
+    "bonus_points": 500, "uploaded": 21474836480, "downloaded": 0, "ratio": 999.999,
+    "ratio_required": False, "active_contracts": 0, "failed_contracts": 0, "hit_and_runs": 0,
+    "seeding": 3, "leeching": 0,
+}
 
 
 def extras(sample):
@@ -88,6 +94,17 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(sample.bonus, 259)
         # The site shows a 377 GiB buffer.
         self.assertAlmostEqual(sample.buffer / GIB, 377.3, places=1)
+
+    def test_astra(self):
+        sample = accounts.parse_astra(ASTRA)
+        self.assertEqual(sample.uploaded, 20 * GIB)
+        self.assertIsNone(sample.ratio)  # 999.999 means "nothing downloaded"
+        self.assertIsNone(sample.buffer)
+        self.assertEqual(sample.bonus, 500)
+        self.assertEqual(sample.seeding, 3)
+        self.assertEqual(extras(sample)["Karma"], 500)
+        sample = accounts.parse_astra({**ASTRA, "downloaded": 10 * GIB, "ratio": 2.0})
+        self.assertAlmostEqual(sample.ratio, 2.0)
 
     def test_nothing_downloaded_gives_no_ratio(self):
         self.assertIsNone(accounts.parse_c411({"transfer": {"uploaded": {"total": 10}, "downloaded": {"total": 0}}}).ratio)

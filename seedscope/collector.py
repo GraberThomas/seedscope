@@ -341,14 +341,16 @@ class Collector:
             popularity = float(torrent.get("popularity") or 0)
             seeders = int(torrent.get("num_complete") or 0)
             leechers = int(torrent.get("num_incomplete") or 0)
+            private = torrent.get("private")
+            private = None if private is None else int(bool(private))
             self.conn.execute(
                 """
                 INSERT INTO torrents (
                     hash, name, tracker, tracker_host, category, tags, size, content_key,
                     added_on, completion_on, first_seen, last_seen, removed_at, uploaded,
                     downloaded, ratio, seeding_time, time_active, last_activity, state,
-                    num_complete, num_incomplete, progress, popularity
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    num_complete, num_incomplete, progress, popularity, private
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (hash) DO UPDATE SET
                     name = excluded.name,
                     tracker = excluded.tracker,
@@ -371,7 +373,8 @@ class Collector:
                     num_complete = excluded.num_complete,
                     num_incomplete = excluded.num_incomplete,
                     progress = excluded.progress,
-                    popularity = excluded.popularity
+                    popularity = excluded.popularity,
+                    private = COALESCE(excluded.private, torrents.private)
                 """,
                 (
                     torrent_hash,
@@ -397,6 +400,7 @@ class Collector:
                     leechers,
                     float(torrent.get("progress") or 0),
                     popularity,
+                    private,
                 ),
             )
             # Idle torrents are the vast majority: store them hourly, not every poll.

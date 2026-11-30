@@ -49,7 +49,7 @@ const ui = {
   liveScope: 'content',
   liveDirection: 'all',
   contents: { sort: 'uploaded', desc: true, q: '', tracker: '', category: '', tag: '', window: 30, page: 0 },
-  torrents: { sort: 'uploaded', desc: true, q: '', tracker: '', category: '', tag: '', status: 'active', window: 7, page: 0 },
+  torrents: { sort: 'uploaded', desc: true, q: '', tracker: '', category: '', tag: '', visibility: '', status: 'active', window: 7, page: 0 },
 };
 const PAGE_SIZE = 50;
 
@@ -133,6 +133,9 @@ function bucketLabels(kind, keys) {
   };
 }
 const trackerName = (key) => (key === null ? 'Autres' : key || 'Inconnu');
+const visibilityName = (key) => ({ public: 'Public', private: 'Privé' }[key] || 'Inconnu');
+// Public torrents are open to DHT, PeX and anyone, not only to the tracker's members.
+const publicBadge = (row) => (row.private === 0 ? h('span', { class: 'badge-public', title: 'Torrent public : DHT, PeX et trackers ouverts, n’importe qui peut se connecter', text: 'public' }) : null);
 const categoryName = (key) => (key === null ? 'Autres' : key || 'Sans catégorie');
 
 // ---- Data access ----
@@ -485,6 +488,7 @@ async function torrentsPage() {
     tracker: state.tracker === '' ? null : state.tracker === '__none' ? '' : state.tracker,
     category: state.category === '' ? null : state.category === '__none' ? '' : state.category,
     tag: state.tag === '' ? null : state.tag,
+    visibility: state.visibility === '' ? null : state.visibility,
   };
   const [data, filters] = await Promise.all([api(`/api/torrents?${query(params)}`), api('/api/filters')]);
   const update = (changes) => { Object.assign(state, { page: 0 }, changes); render(); };
@@ -508,11 +512,12 @@ async function torrentsPage() {
       select('Tracker', [['', 'Tous'], ...filters.trackers.map((t) => [noneValue(t), trackerName(t)])], state.tracker, (v) => update({ tracker: v })),
       select('Catégorie', [['', 'Toutes'], ...filters.categories.map((c) => [noneValue(c), categoryName(c)])], state.category, (v) => update({ category: v })),
       select('Tag', [['', 'Tous'], ...filters.tags.map((t) => [t, t])], state.tag, (v) => update({ tag: v })),
+      select('Visibilité', [['', 'Tous'], ['private', 'Privés'], ['public', 'Publics']], state.visibility, (v) => update({ visibility: v })),
       select('État', [['active', 'Présents'], ['removed', 'Supprimés'], ['all', 'Tous']], state.status, (v) => update({ status: v })),
       select('Envoyé sur', WINDOWS.map(([value, label]) => [String(value), label]), String(state.window), (v) => update({ window: Number(v) }))),
     h('section', { class: 'card' },
       dataTable([
-        { key: 'name', label: 'Torrent', sortable: true, className: 'name', render: torrentLink },
+        { key: 'name', label: 'Torrent', sortable: true, className: 'name', render: (row) => h('span', {}, torrentLink(row), publicBadge(row)) },
         { key: 'tracker', label: 'Tracker', sortable: true, className: 'nowrap', format: trackerName },
         { key: 'category', label: 'Catégorie', sortable: true, className: 'nowrap', format: (v) => categoryName(v) },
         { key: 'tags', label: 'Tags', render: (row) => tags(row.tags) },
@@ -572,6 +577,7 @@ async function torrentDetail(hash) {
       tile('Taille', bytes(t.size)),
       tile('Popularité', popularityText(t.popularity), h('span', { class: 'delta', text: 'Ratio par mois actif' })),
       tile('Seeders / leechers', `${swarm(t.num_complete)} / ${swarm(t.num_incomplete)}`),
+      tile('Visibilité', visibilityName(t.private === 0 ? 'public' : t.private === 1 ? 'private' : ''), t.private === 0 ? h('span', { class: 'delta', text: 'DHT, PeX et trackers ouverts' }) : null),
       tile('Temps de seed', duration(t.seeding_time)),
       tile('Ajouté le', dateOf(t.added_on)),
       tile('Dernière activité', ago(t.last_activity)),
@@ -825,15 +831,15 @@ async function popularityPage() {
 
 async function trackers() {
   const data = await api(`/api/breakdown?${query({ by: ui.breakdownBy, range: ui.range })}`);
-  const nameOf = ui.breakdownBy === 'tracker' ? trackerName : categoryName;
-  const noun = ui.breakdownBy === 'tracker' ? 'tracker' : 'catégorie';
+  const nameOf = { tracker: trackerName, category: categoryName, visibility: visibilityName }[ui.breakdownBy];
+  const noun = { tracker: 'tracker', category: 'catégorie', visibility: 'visibilité' }[ui.breakdownBy];
   const { labels, tips } = bucketLabels(data.kind, data.keys);
   const series = data.series.map((s) => ({ name: nameOf(s.key), color: SLOT_COLORS[s.slot], values: s.values }));
   const colorOf = new Map(data.series.map((s) => [s.key, SLOT_COLORS[s.slot]]));
   const ranked = [...data.rows].sort((a, b) => b.up_period - a.up_period).filter((row) => row.up_period > 0);
   return [
     h('div', { class: 'filters' },
-      segmented('Regrouper par', [['tracker', 'Trackers'], ['category', 'Catégories']], ui.breakdownBy, (value) => { ui.breakdownBy = value; render(); }),
+      segmented('Regrouper par', [['tracker', 'Trackers'], ['category', 'Catégories'], ['visibility', 'Public / privé']], ui.breakdownBy, (value) => { ui.breakdownBy = value; render(); }),
       rangeFilter()),
     card(`Envoyé par ${noun}`, null,
       barChart({
@@ -855,8 +861,9 @@ async function trackers() {
           : h('div', { class: 'empty', text: NO_DATA })),
       card('Totaux', 'Compteurs de qBittorrent, torrents supprimés inclus une fois suivis',
         dataTable([
-          { key: 'key', label: noun === 'tracker' ? 'Tracker' : 'Catégorie', format: nameOf },
+          { key: 'key', label: { tracker: 'Tracker', category: 'Catégorie', visibility: 'Visibilité' }[ui.breakdownBy], format: nameOf },
           { key: 'torrents', label: 'Torrents', num: true },
+          ...(ui.breakdownBy === 'visibility' ? [] : [{ key: 'public_torrents', label: 'Dont publics', num: true, format: (v) => (v ? number(v, 0) : '–') }]),
           { key: 'size_unique', label: 'Volume', num: true, format: bytes },
           { key: 'uploaded', label: 'Envoyé', num: true, format: bytes },
           { key: 'downloaded', label: 'Reçu', num: true, format: bytes },

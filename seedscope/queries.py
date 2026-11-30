@@ -380,8 +380,10 @@ TORRENT_SORTS = {
 TORRENT_COLUMNS = (
     "t.hash, t.name, t.tracker, t.category, t.tags, t.size, t.added_on, t.completion_on, "
     "t.removed_at, t.uploaded, t.downloaded, t.ratio, t.seeding_time, t.last_activity, t.state, "
-    "t.num_complete, t.num_incomplete, t.progress, t.popularity"
+    "t.num_complete, t.num_incomplete, t.progress, t.popularity, t.private"
 )
+# Visibility of a torrent: public ones are open to DHT, PeX and anyone, not only the tracker's members.
+VISIBILITY_SQL = "CASE {a}private WHEN 0 THEN 'public' WHEN 1 THEN 'private' ELSE '' END"
 WINDOWS = (1, 7, 30, 90, 365)
 SPARK_DAYS = 30
 
@@ -430,6 +432,7 @@ def list_torrents(
     tracker: str | None = None,
     category: str | None = None,
     tag: str | None = None,
+    visibility: str | None = None,
     status: str = "active",
     window: int = 7,
     known_swarm: bool = False,
@@ -457,6 +460,11 @@ def list_torrents(
     if category is not None:
         where.append("t.category = ?")
         params.append(category)
+    if visibility is not None:
+        if visibility not in ("public", "private", ""):
+            raise BadRequest(f"Visibilité inconnue : {visibility}")
+        where.append(VISIBILITY_SQL.format(a="t.") + " = ?")
+        params.append(visibility)
     if tag is not None:
         where.append("(', ' || t.tags || ',') LIKE ? ESCAPE '\\'")
         params.append(f"%, {_like_escape(tag)},%")
@@ -1032,34 +1040,39 @@ def popularity(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def breakdown(conn: sqlite3.Connection, dimension: str, range_key: str, now: int) -> dict[str, Any]:
-    if dimension not in ("tracker", "category"):
+    if dimension not in ("tracker", "category", "visibility"):
         raise BadRequest(f"Dimension inconnue : {dimension}")
     _check_range(range_key)
+    if dimension == "visibility":
+        outer, inner, joined = (VISIBILITY_SQL.format(a=a) for a in ("o.", "i.", "t."))
+    else:
+        outer, inner, joined = f"o.{dimension}", f"i.{dimension}", f"t.{dimension}"
     totals = conn.execute(
         f"""
-        SELECT {dimension} AS key,
+        SELECT {outer} AS key,
             SUM(removed_at IS NULL) AS torrents,
+            SUM(removed_at IS NULL AND private = 0) AS public_torrents,
             SUM(uploaded) AS uploaded,
             SUM(downloaded) AS downloaded,
             (SELECT COALESCE(SUM(size), 0) FROM (
                 SELECT MAX(size) AS size FROM torrents i
-                WHERE i.{dimension} = o.{dimension} AND i.removed_at IS NULL
+                WHERE {inner} = {outer} AND i.removed_at IS NULL
                 GROUP BY i.content_key)) AS size_unique
-        FROM torrents o GROUP BY {dimension} ORDER BY uploaded DESC
+        FROM torrents o GROUP BY key ORDER BY uploaded DESC
         """
     ).fetchall()
 
     kind, keys = _buckets(conn, range_key, now, per_torrent=True)
     if kind in STEPS:
         rows = conn.execute(
-            f"SELECT t.{dimension} AS key, b.hour AS bucket, SUM(b.up) AS up "
+            f"SELECT {joined} AS key, b.hour AS bucket, SUM(b.up) AS up "
             "FROM torrent_hourly b JOIN torrents t ON t.hash = b.hash "
             "WHERE b.hour >= ? GROUP BY key, bucket",
             (keys[0],),
         ).fetchall()
     else:
         rows = conn.execute(
-            f"SELECT t.{dimension} AS key, b.day AS bucket, SUM(b.up) AS up "
+            f"SELECT {joined} AS key, b.day AS bucket, SUM(b.up) AS up "
             "FROM torrent_daily b JOIN torrents t ON t.hash = b.hash "
             "WHERE b.day >= ? GROUP BY key, bucket",
             (_first_day(kind, keys),),

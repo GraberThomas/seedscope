@@ -137,6 +137,11 @@ MIGRATIONS = [
         PRIMARY KEY (tracker, ts)
     ) WITHOUT ROWID;
     """,
+    """
+    -- Private flag of the torrent as qBittorrent reports it: 1 private, 0 public
+    -- (DHT, PeX and anyone may connect), NULL unknown (older qBittorrent, not seen yet).
+    ALTER TABLE torrents ADD COLUMN private INTEGER;
+    """,
 ]
 
 

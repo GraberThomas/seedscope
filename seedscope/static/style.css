@@ -456,3 +456,6 @@ th button:hover { color: var(--ink); }
 .account .card-head h2 { font-size: 18px; }
 .account .card { background: var(--wash); border-color: transparent; }
 .account h3 { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+
+/* Torrent public (DHT, PeX, trackers ouverts) */
+.badge-public { display: inline-block; margin-left: .5em; padding: 0 .45em; border-radius: 999px; font-size: .75em; font-weight: 600; line-height: 1.6; vertical-align: middle; color: var(--ink); background: var(--warning-bg); border: 1px solid var(--border); white-space: nowrap; }

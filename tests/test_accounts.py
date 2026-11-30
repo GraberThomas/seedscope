@@ -281,3 +281,29 @@ class OverviewApiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+T411_PAGE = (
+    "MON COMPTE T411 — PROFIL PIONNIER Inscrit le 30/11/2026 MrX Identifiant & Rôle MrX Rang : Pionnier "
+    "Ratio Réel 1.00 Règle minimale requise : 0.75 Volume Téléversé (Up) 100.11 G Buffer cadeau 15 Go actif "
+    "Volume Téléchargé (Down) 0 K Sécurité buffer : 100.11 G"
+)
+
+
+class T411Test(unittest.TestCase):
+    def test_page(self):
+        data = accounts.parse_t411_page(T411_PAGE)
+        self.assertEqual(data["uploaded"], round(100.11 * GIB))
+        self.assertEqual(data["downloaded"], 0)
+        self.assertEqual(data["gift_buffer"], 15 * GIB)
+        sample = accounts.parse_t411(data)
+        self.assertIsNone(sample.ratio)  # the site says 1.00 before any download
+        self.assertEqual(sample.buffer, round(100.11 * GIB))  # the site's "Sécurité buffer"
+        sample = accounts.parse_t411({**data, "downloaded": 50 * GIB, "ratio": 2.0})
+        self.assertAlmostEqual(sample.ratio, 2.0)
+
+    def test_login_key_from_user_and_password(self):
+        from seedscope.config import parse_account_keys
+        keys = parse_account_keys({"SEEDSCOPE_ACCOUNT_T411_USER": "me", "SEEDSCOPE_ACCOUNT_T411_PASSWORD": "p#w"})
+        self.assertEqual(keys["t411"], "me\np#w")
+        self.assertNotIn("t411", parse_account_keys({"SEEDSCOPE_ACCOUNT_T411_USER": "me"}))

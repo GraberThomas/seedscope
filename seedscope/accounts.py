@@ -253,6 +253,80 @@ def parse_zxx(data: Mapping[str, Any]) -> AccountSample:
     )
 
 
+# T411 shows sizes with a single binary unit letter: "100.11 G" (G = GiB).
+_T411_UNITS = {"": 1, "K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40, "P": 2**50}
+T411_MIN_RATIO = 0.75
+
+
+def _t411_size(text: str, label: str) -> int | None:
+    match = re.search(re.escape(label) + r"\s*:?\s*(-?[\d.,]+)\s*([KMGTP]?)", text)
+    if not match:
+        return None
+    return int(round(float(match.group(1).replace(",", ".")) * _T411_UNITS[match.group(2)]))
+
+
+def parse_t411_page(text: str) -> dict[str, Any]:
+    """Figures of the T411 account page (text without tags)."""
+    gift = re.search(r"Buffer cadeau\s*(\d+(?:[.,]\d+)?)\s*Go", text)
+    ratio = re.search(r"Ratio Réel\s*(-?[\d.,]+)", text)
+    return {
+        "uploaded": _t411_size(text, "Volume Téléversé (Up)"),
+        "downloaded": _t411_size(text, "Volume Téléchargé (Down)"),
+        "ratio": float(ratio.group(1).replace(",", ".")) if ratio else None,
+        "gift_buffer": int(float(gift.group(1).replace(",", ".")) * 2**30) if gift else None,
+    }
+
+
+def parse_t411(data: Mapping[str, Any]) -> AccountSample:
+    """T411 has no profile API: figures come from the account page. Ratio 0.75 required.
+
+    The site shows a ratio of 1.00 before any download: it is only kept when something was
+    downloaded. Buffer as the site computes it ("Sécurité buffer"): upload - download × 0.75.
+    """
+    uploaded = _integer(data.get("uploaded"))
+    downloaded = _integer(data.get("downloaded"))
+    ratio = _number(data.get("ratio")) if downloaded else None
+    return AccountSample(
+        uploaded=uploaded,
+        downloaded=downloaded,
+        ratio=ratio,
+        buffer=None if uploaded is None or downloaded is None else int(uploaded - downloaded * T411_MIN_RATIO),
+        extras=(
+            Extra("Ratio minimum", "ratio", T411_MIN_RATIO),
+            Extra("Buffer cadeau", "bytes", _integer(data.get("gift_buffer"))),
+        ),
+    )
+
+
+def _page_text(body: bytes) -> str:
+    import html as _html
+    text = body.decode("utf-8", errors="replace")
+    text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", text, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", text)))
+
+
+def fetch_t411(key: str, proxy: str | None) -> Mapping[str, Any]:
+    """Log in with "user\\npassword" and read the account page. Errors never quote them."""
+    import http.cookiejar
+    user, _, password = key.partition("\n")
+    handler = urllib.request.ProxyHandler({"http": proxy, "https": proxy} if proxy else {})
+    opener = urllib.request.build_opener(handler, urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    headers = {"User-Agent": "Mozilla/5.0 (SeedScope)"}
+    form = urllib.parse.urlencode({"login_mode": "classic", "username_or_email": user, "password": password}).encode()
+    try:
+        opener.open(urllib.request.Request("https://t411.org/login.php", data=form, headers=headers), timeout=TIMEOUT).read(MAX_BODY)
+        body = opener.open(urllib.request.Request("https://t411.org/account.php", headers=headers), timeout=TIMEOUT).read(MAX_BODY * 4)
+    except urllib.error.HTTPError as exc:
+        raise AccountError(f"HTTP {exc.code} (réponse inattendue)") from None
+    except (urllib.error.URLError, OSError) as exc:
+        reason = str(getattr(exc, "reason", exc)).replace(password, "***") if password else str(exc)
+        raise AccountError(f"Tracker injoignable : {reason}") from None
+    text = _page_text(body)
+    if "Volume Téléversé" not in text:
+        raise AccountError("Connexion refusée ou page de compte changée")
+    return parse_t411_page(text)
+
+
 @dataclass(frozen=True)
 class Provider:
     key: str
@@ -272,12 +346,15 @@ PROVIDERS: dict[str, Provider] = {
         Provider("c411", "C411", "https://c411.org/api/user/profile", "bearer", parse_c411, "Zen"),
         Provider("astra", "AstraTorrent", "https://astratorrent.la/api/user.php", "query", parse_astra),
         Provider("zxx", "ZXX CLUB", "https://zxxclub.com/api/v1/me", "bearer", parse_zxx),
+        Provider("t411", "T411", "https://t411.org/account.php", "login", parse_t411),
     )
 }
 
 
 def fetch(provider: Provider, key: str, proxy: str | None) -> Mapping[str, Any]:
     """Ask one tracker for the account figures. Errors never quote the key."""
+    if provider.auth == "login":
+        return fetch_t411(key, proxy)
     url = provider.url
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if provider.auth == "query":
@@ -400,7 +477,10 @@ class AccountPoller:
             with conn:
                 store_sample(conn, tracker, now, sample)
         except AccountError as exc:
-            message = str(exc).replace(key, "***")
+            message = str(exc)
+            for secret in (key, *key.split("\n")[1:]):
+                if secret:
+                    message = message.replace(secret, "***")
             log.warning("Compte %s : %s", provider.label, message)
             self.state.record(tracker, now, message)
             return

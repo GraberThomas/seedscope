@@ -36,7 +36,9 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
-ACCOUNT_TRACKERS = ("gemini", "tr4ker", "v3x", "c411", "astra", "zxx")
+ACCOUNT_TRACKERS = ("gemini", "tr4ker", "v3x", "c411", "astra", "zxx", "t411")
+# Trackers without a profile API: SeedScope logs in with the account's credentials.
+LOGIN_TRACKERS = ("t411",)
 MIN_ACCOUNT_INTERVAL = 900
 
 
@@ -45,6 +47,10 @@ def parse_account_keys(env: Mapping[str, str]) -> dict[str, str]:
     keys = {}
     for tracker in ACCOUNT_TRACKERS:
         value = env.get(f"SEEDSCOPE_ACCOUNT_{tracker.upper()}_KEY", "").strip()
+        if not value and tracker in LOGIN_TRACKERS:
+            user = env.get(f"SEEDSCOPE_ACCOUNT_{tracker.upper()}_USER", "").strip()
+            password = env.get(f"SEEDSCOPE_ACCOUNT_{tracker.upper()}_PASSWORD", "")
+            value = f"{user}\n{password}" if user and password else ""
         if value:
             keys[tracker] = value
     return keys

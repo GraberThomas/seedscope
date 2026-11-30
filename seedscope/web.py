@@ -100,6 +100,7 @@ def make_handler(
             tracker=params.optional("tracker"),
             category=params.optional("category"),
             tag=params.optional("tag"),
+            visibility=params.optional("visibility"),
             status=params.text("status", "active"),
             window=params.integer("window", 7, 1, 365),
             known_swarm=params.text("known_swarm") == "1",

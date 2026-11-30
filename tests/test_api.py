@@ -513,3 +513,36 @@ class BackfillTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VisibilityTest(unittest.TestCase):
+    """Public torrents (DHT, PeX, open trackers) are told apart from private ones."""
+
+    def test_public_and_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "v.db")
+            conn = db.connect(path)
+            self.addCleanup(conn.close)
+            config = Config("http://qbit", "u", "p", db_path=path, host="127.0.0.1", port=0)
+            collector = Collector(config, None, conn)
+            with conn:
+                collector.ingest_torrents([
+                    torrent(HASH_A, private=True, uploaded=GIB),
+                    torrent(HASH_B, private=False, uploaded=2 * GIB, tracker="https://t411.org/announce.php?passkey=x"),
+                    torrent(HASH_C),  # older qBittorrent: no flag
+                ], NOW)
+            listed = queries.list_torrents(conn, NOW, visibility="public")["rows"]
+            self.assertEqual([row["hash"] for row in listed], [HASH_B])
+            self.assertEqual(listed[0]["private"], 0)
+            rows = {row["key"]: row for row in queries.breakdown(conn, "visibility", "all", NOW)["rows"]}
+            self.assertEqual(set(rows), {"public", "private", ""})
+            self.assertEqual(rows["public"]["uploaded"], 2 * GIB)
+            trackers = {row["key"]: row for row in queries.breakdown(conn, "tracker", "all", NOW)["rows"]}
+            self.assertEqual(trackers["t411.org"]["public_torrents"], 1)
+            self.assertEqual(trackers["tk.example.org"]["public_torrents"], 0)
+            # A later poll without the flag keeps the known value.
+            with conn:
+                collector.ingest_torrents([torrent(HASH_B, uploaded=2 * GIB, tracker="https://t411.org/announce.php?passkey=x")], NOW + 60)
+            self.assertEqual(conn.execute("SELECT private FROM torrents WHERE hash = ?", (HASH_B,)).fetchone()[0], 0)
+            with self.assertRaises(queries.BadRequest):
+                queries.list_torrents(conn, NOW, visibility="other")

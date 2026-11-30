@@ -241,6 +241,18 @@ def parse_astra(data: Mapping[str, Any]) -> AccountSample:
     )
 
 
+def parse_zxx(data: Mapping[str, Any]) -> AccountSample:
+    """ZXX CLUB ``/api/v1/me``: bytes as text and a site ratio (null before any download)."""
+    uploaded = _integer(data.get("uploaded_bytes"))
+    downloaded = _integer(data.get("downloaded_bytes"))
+    ratio = _number(data.get("ratio"))
+    return AccountSample(
+        uploaded=uploaded,
+        downloaded=downloaded,
+        ratio=ratio if ratio is not None else _ratio(uploaded, downloaded),
+    )
+
+
 @dataclass(frozen=True)
 class Provider:
     key: str
@@ -259,6 +271,7 @@ PROVIDERS: dict[str, Provider] = {
         Provider("v3x", "V3X", "https://api.v3x.club/api/me", "bearer", parse_v3x),
         Provider("c411", "C411", "https://c411.org/api/user/profile", "bearer", parse_c411, "Zen"),
         Provider("astra", "AstraTorrent", "https://astratorrent.la/api/user.php", "query", parse_astra),
+        Provider("zxx", "ZXX CLUB", "https://zxxclub.com/api/v1/me", "bearer", parse_zxx),
     )
 }
 

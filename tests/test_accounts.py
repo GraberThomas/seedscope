@@ -48,6 +48,7 @@ ASTRA = {
     "ratio_required": False, "active_contracts": 0, "failed_contracts": 0, "hit_and_runs": 0,
     "seeding": 3, "leeching": 0,
 }
+ZXX = {"uploaded_bytes": "0", "downloaded_bytes": "0", "ratio": None, "ratio_display": "\u2014"}
 
 
 def extras(sample):
@@ -105,6 +106,14 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(extras(sample)["Karma"], 500)
         sample = accounts.parse_astra({**ASTRA, "downloaded": 10 * GIB, "ratio": 2.0})
         self.assertAlmostEqual(sample.ratio, 2.0)
+
+    def test_zxx(self):
+        sample = accounts.parse_zxx(ZXX)
+        self.assertEqual(sample.uploaded, 0)
+        self.assertIsNone(sample.ratio)
+        sample = accounts.parse_zxx({**ZXX, "uploaded_bytes": str(30 * GIB), "downloaded_bytes": str(10 * GIB)})
+        self.assertEqual(sample.uploaded, 30 * GIB)
+        self.assertAlmostEqual(sample.ratio, 3.0)
 
     def test_nothing_downloaded_gives_no_ratio(self):
         self.assertIsNone(accounts.parse_c411({"transfer": {"uploaded": {"total": 10}, "downloaded": {"total": 0}}}).ratio)

@@ -211,6 +211,36 @@ def parse_c411(data: Mapping[str, Any]) -> AccountSample:
     )
 
 
+# AstraTorrent answers this ratio when nothing was downloaded yet.
+ASTRA_NO_RATIO = 999.999
+
+
+def parse_astra(data: Mapping[str, Any]) -> AccountSample:
+    """AstraTorrent ``/api/user.php``: raw bytes, site ratio, karma and contracts.
+
+    The site is 100 % freeleech and asks no ratio, hence no buffer.
+    """
+    uploaded = _integer(data.get("uploaded"))
+    downloaded = _integer(data.get("downloaded"))
+    ratio = _number(data.get("ratio"))
+    if not downloaded or ratio == ASTRA_NO_RATIO:
+        ratio = _ratio(uploaded, downloaded)
+    return AccountSample(
+        uploaded=uploaded,
+        downloaded=downloaded,
+        ratio=ratio,
+        seeding=_integer(data.get("seeding")),
+        leeching=_integer(data.get("leeching")),
+        bonus=_number(data.get("bonus_points")),
+        extras=(
+            Extra("Karma", "number", _number(data.get("karma"))),
+            Extra("Contrats actifs", "count", _integer(data.get("active_contracts"))),
+            Extra("Contrats échoués", "count", _integer(data.get("failed_contracts"))),
+            Extra("Hit and run", "count", _integer(data.get("hit_and_runs"))),
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class Provider:
     key: str
@@ -228,6 +258,7 @@ PROVIDERS: dict[str, Provider] = {
         Provider("tr4ker", "TR4KER", "https://tr4ker.net/api/me", "query", parse_tr4ker, "Monnaie"),
         Provider("v3x", "V3X", "https://api.v3x.club/api/me", "bearer", parse_v3x),
         Provider("c411", "C411", "https://c411.org/api/user/profile", "bearer", parse_c411, "Zen"),
+        Provider("astra", "AstraTorrent", "https://astratorrent.la/api/user.php", "query", parse_astra),
     )
 }
 

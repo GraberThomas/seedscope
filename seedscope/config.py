@@ -36,7 +36,7 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
-ACCOUNT_TRACKERS = ("gemini", "tr4ker", "v3x", "c411")
+ACCOUNT_TRACKERS = ("gemini", "tr4ker", "v3x", "c411", "astra")
 MIN_ACCOUNT_INTERVAL = 900
 
 

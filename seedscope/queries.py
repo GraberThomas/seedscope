@@ -56,6 +56,25 @@ MAX_STACK_SERIES = 7  # the palette has 8 slots: the last one is kept for "other
 MINUTE_TOTALS_MAX = 7 * DAY
 
 
+def _effective_range(range_key: str, first: int | None, now: int) -> str:
+    """Range whose resolution fits what a chart can actually show.
+
+    A long range over data that is only a few days old would draw a handful of daily
+    points: the shortest range that still covers both the request and the data is used
+    for the resolution instead. The data shown stays the same.
+    """
+    seconds = RANGES[range_key]
+    if first is None:
+        return range_key
+    age = max(now - first, 0)
+    if seconds is not None and seconds <= age:
+        return range_key
+    for key, span in RANGES.items():
+        if span is not None and span >= age and (seconds is None or span <= seconds):
+            return key
+    return range_key
+
+
 class BadRequest(ValueError):
     """The client sent an invalid parameter."""
 
@@ -322,8 +341,13 @@ def _period_stats(conn: sqlite3.Connection, range_key: str, now: int) -> dict[st
 
 def timeseries(conn: sqlite3.Connection, range_key: str, now: int) -> dict[str, Any]:
     _check_range(range_key)
-    resolution, rows = _series_rows(conn, range_key, now)
-    kind, keys = _buckets(conn, range_key, now)
+    first = conn.execute(
+        "SELECT MIN(first) FROM (SELECT MIN(hour) AS first FROM global_hourly "
+        "UNION ALL SELECT MIN(ts) FROM global_minute)"
+    ).fetchone()[0]
+    shown = _effective_range(range_key, first, now)
+    resolution, rows = _series_rows(conn, shown, now)
+    kind, keys = _buckets(conn, shown, now)
     return {
         "resolution": resolution,
         "ts": [row["ts"] for row in rows],
@@ -558,12 +582,16 @@ def torrent_detail(
         return None
     seconds = RANGES[range_key]
     start = now - seconds if seconds else 0
+    first_sample = conn.execute(
+        "SELECT MIN(ts) FROM torrent_samples WHERE hash = ?", (torrent_hash,)
+    ).fetchone()[0]
+    shown = _effective_range(range_key, min(row["first_seen"], first_sample or row["first_seen"]), now)
     samples = [
         dict(sample)
         for sample in conn.execute(
             "SELECT ts, uploaded, ratio, popularity, seeders, leechers "
             "FROM torrent_samples WHERE hash = ? AND ts >= ? AND tier >= ? ORDER BY ts",
-            (torrent_hash, start, _sample_tier(range_key)),
+            (torrent_hash, start, _sample_tier(shown)),
         )
     ]
     # Samples are stored on change: extend the last known values to both ends of the
@@ -587,15 +615,12 @@ def torrent_detail(
                 "leechers": row["num_incomplete"],
             }
         )
-    first_sample = conn.execute(
-        "SELECT MIN(ts) FROM torrent_samples WHERE hash = ?", (torrent_hash,)
-    ).fetchone()[0]
     siblings = conn.execute(
         "SELECT hash, name, tracker, uploaded, ratio, popularity FROM torrents "
         "WHERE content_key = ? AND hash != ? AND removed_at IS NULL ORDER BY uploaded DESC",
         (row["content_key"], torrent_hash),
     ).fetchall()
-    volume = _torrent_volume(conn, torrent_hash, range_key, now)
+    volume = _torrent_volume(conn, torrent_hash, shown, now)
     detail = dict(row)
     age = max(1, now - row["added_on"]) if row["added_on"] > 0 else None
     return {
@@ -868,7 +893,7 @@ def _content_series(
     for sample in conn.execute(
         f"SELECT hash, ts, {columns} FROM torrent_samples WHERE hash IN ({marks}) "
         "AND ts >= ? AND tier >= ? ORDER BY ts",
-        [*hashes, start, _sample_tier(range_key)],
+        [*hashes, start, _sample_tier(_effective_range(range_key, min(t["first_seen"] for t in torrents), now))],
     ):
         state[sample["hash"]] = dict(sample)
         bucket = sample["ts"] // step
@@ -976,7 +1001,8 @@ def content_detail(
     sparks = _sparklines(conn, [t["hash"] for t in every], now)
     for torrent in every:
         torrent["spark"] = sparks[torrent["hash"]]
-    volume = _content_volume(conn, every, slots, range_key, now)
+    shown = _effective_range(range_key, min(t["first_seen"] for t in every), now)
+    volume = _content_volume(conn, every, slots, shown, now)
     series = _content_series(conn, every, size, slots, range_key, now)
     uploaded = sum(t["uploaded"] for t in every)
     downloaded = sum(t["downloaded"] for t in every)
@@ -1062,7 +1088,8 @@ def breakdown(conn: sqlite3.Connection, dimension: str, range_key: str, now: int
         """
     ).fetchall()
 
-    kind, keys = _buckets(conn, range_key, now, per_torrent=True)
+    first = conn.execute("SELECT MIN(first_seen) FROM torrents").fetchone()[0]
+    kind, keys = _buckets(conn, _effective_range(range_key, first, now), now, per_torrent=True)
     if kind in STEPS:
         rows = conn.execute(
             f"SELECT {joined} AS key, b.hour AS bucket, SUM(b.up) AS up "

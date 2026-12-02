@@ -89,7 +89,7 @@ class ApiTest(unittest.TestCase):
     def test_every_range_answers_with_series_buckets_and_stats(self):
         expected = {
             "1h": "min5", "6h": "min30", "24h": "hour", "3d": "hour6", "7d": "day",
-            "30d": "day", "90d": "week", "180d": "week", "1y": "month", "all": "month",
+            "30d": "day", "90d": "week", "180d": "week", "1y": "week", "all": "week",  # 40 days of data: weeks are enough
         }
         self.assertEqual(set(expected), set(queries.RANGES))
         for range_key, kind in expected.items():
@@ -125,7 +125,7 @@ class ApiTest(unittest.TestCase):
 
     def test_timeseries_resolutions(self):
         self.assertEqual(self.get("/api/timeseries?range=30d")["resolution"], "hour")
-        self.assertEqual(self.get("/api/timeseries?range=all")["resolution"], "day")
+        self.assertEqual(self.get("/api/timeseries?range=all")["resolution"], "3h")  # 40 days of data
         data = self.get("/api/timeseries?range=7d")
         self.assertEqual(data["volume"]["kind"], "day")
         self.assertEqual(len(data["volume"]["keys"]), 7)
@@ -259,6 +259,52 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.status("/api/torrent/" + "d" * 40), 404)
         self.assertEqual(self.status("/api/torrent/../../etc"), 400)
 
+    def test_resolution_follows_the_age_of_the_data(self):
+        effective = queries._effective_range
+        self.assertEqual(effective("all", None, NOW), "all")
+        self.assertEqual(effective("all", NOW - 400 * DAY, NOW), "all")
+        self.assertEqual(effective("all", NOW - 3 * DAY, NOW), "3d")
+        self.assertEqual(effective("all", NOW - 3 * DAY - 1, NOW), "7d")
+        self.assertEqual(effective("1y", NOW - 20 * DAY, NOW), "30d")
+        self.assertEqual(effective("180d", NOW - 100 * DAY, NOW), "180d")
+        self.assertEqual(effective("7d", NOW - 3600, NOW), "1h")
+        self.assertEqual(effective("7d", NOW - 400 * DAY, NOW), "7d")
+        self.assertEqual(effective("1h", NOW, NOW), "1h")
+
+    def test_long_ranges_over_young_data_keep_a_fine_resolution(self):
+        # Global data spans 40 days: the yearly view draws hours, not days.
+        data = self.get("/api/timeseries?range=1y")
+        self.assertEqual(data["resolution"], "3h")
+        self.assertEqual(data["volume"]["kind"], "week")
+        self.assertEqual(data["stats"], self.get("/api/timeseries?range=1y")["stats"])
+        # Torrents were first seen an hour ago: per-torrent columns are hourly.
+        self.assertEqual(self.get(f"/api/torrent/{HASH_A}?range=all")["volume"]["kind"], "hour")
+        self.assertEqual(self.get("/api/breakdown?range=1y")["kind"], "hour")
+
+    def test_all_time_curve_of_a_recent_torrent_keeps_every_sample(self):
+        # A change-only sample (tier 0) between the two polls must show on the all-time
+        # curve of a torrent seen for an hour, not only the first poll of each day.
+        middle = NOW - 1800
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO torrent_samples (hash, ts, tier, uploaded, downloaded, ratio, "
+                "popularity, seeders, leechers) VALUES (?, ?, 0, ?, 0, 0.65, 0.5, 5, 1)",
+                (HASH_A, middle, int(6.5 * GIB)),
+            )
+        try:
+            torrent_series = queries.torrent_detail(self.conn, HASH_A, "all", NOW)["series"]
+            self.assertIn(middle, torrent_series["ts"])
+            key = self.conn.execute(
+                "SELECT content_key FROM torrents WHERE hash = ?", (HASH_A,)
+            ).fetchone()[0]
+            content_series = queries.content_detail(self.conn, key, "all", NOW)["series"]
+            self.assertIn(middle, content_series["ts"])
+        finally:
+            with self.conn:
+                self.conn.execute(
+                    "DELETE FROM torrent_samples WHERE hash = ? AND ts = ?", (HASH_A, middle)
+                )
+
     def test_idle_torrent_gets_a_flat_line_on_short_ranges(self):
         # HASH_B did not change after its first sample, one hour before NOW.
         with self.conn:
@@ -280,7 +326,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(rows["tk.example.org"]["size_unique"], 30 * GIB)
         slots = {series["key"]: series["slot"] for series in data["series"]}
         self.assertEqual(slots, {"other.example.net": 0, "tk.example.org": 1})
-        self.assertEqual(self.get("/api/breakdown?by=category&range=all")["kind"], "month")
+        self.assertEqual(self.get("/api/breakdown?by=category&range=all")["kind"], "hour")  # torrents seen for an hour
 
     def test_calendar_and_heatmap(self):
         calendar = self.get("/api/calendar")

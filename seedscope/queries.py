@@ -504,9 +504,15 @@ def filters(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"trackers": distinct("tracker"), "categories": distinct("category"), "tags": tags}
 
 
-def _sample_tier(range_key: str) -> int:
-    """Finest sample tier kept for the whole range, which also caps the point count."""
+def _sample_tier(range_key: str, first_seen: int | None = None, now: int | None = None) -> int:
+    """Finest sample tier kept for the whole range, which also caps the point count.
+
+    On the all-time range, the span is the age of what is drawn: a torrent seen for a
+    few days keeps every sample instead of one point per day.
+    """
     seconds = RANGES[range_key]
+    if seconds is None and first_seen is not None and now is not None:
+        seconds = max(now - first_seen, 0)
     if seconds is not None and seconds <= 30 * DAY:
         return 0
     if seconds is not None and seconds <= 180 * DAY:
@@ -563,7 +569,7 @@ def torrent_detail(
         for sample in conn.execute(
             "SELECT ts, uploaded, ratio, popularity, seeders, leechers "
             "FROM torrent_samples WHERE hash = ? AND ts >= ? AND tier >= ? ORDER BY ts",
-            (torrent_hash, start, _sample_tier(range_key)),
+            (torrent_hash, start, _sample_tier(range_key, row["first_seen"], now)),
         )
     ]
     # Samples are stored on change: extend the last known values to both ends of the
@@ -868,7 +874,7 @@ def _content_series(
     for sample in conn.execute(
         f"SELECT hash, ts, {columns} FROM torrent_samples WHERE hash IN ({marks}) "
         "AND ts >= ? AND tier >= ? ORDER BY ts",
-        [*hashes, start, _sample_tier(range_key)],
+        [*hashes, start, _sample_tier(range_key, min(t["first_seen"] for t in torrents), now)],
     ):
         state[sample["hash"]] = dict(sample)
         bucket = sample["ts"] // step

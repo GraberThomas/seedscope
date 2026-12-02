@@ -259,6 +259,37 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.status("/api/torrent/" + "d" * 40), 404)
         self.assertEqual(self.status("/api/torrent/../../etc"), 400)
 
+    def test_all_time_tier_follows_the_age_of_what_is_drawn(self):
+        self.assertEqual(queries._sample_tier("all"), 2)
+        self.assertEqual(queries._sample_tier("all", NOW - 3 * DAY, NOW), 0)
+        self.assertEqual(queries._sample_tier("all", NOW - 90 * DAY, NOW), 1)
+        self.assertEqual(queries._sample_tier("all", NOW - 400 * DAY, NOW), 2)
+        self.assertEqual(queries._sample_tier("7d", NOW - 400 * DAY, NOW), 0)
+
+    def test_all_time_curve_of_a_recent_torrent_keeps_every_sample(self):
+        # A change-only sample (tier 0) between the two polls must show on the all-time
+        # curve of a torrent seen for an hour, not only the first poll of each day.
+        middle = NOW - 1800
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO torrent_samples (hash, ts, tier, uploaded, downloaded, ratio, "
+                "popularity, seeders, leechers) VALUES (?, ?, 0, ?, 0, 0.65, 0.5, 5, 1)",
+                (HASH_A, middle, int(6.5 * GIB)),
+            )
+        try:
+            torrent_series = queries.torrent_detail(self.conn, HASH_A, "all", NOW)["series"]
+            self.assertIn(middle, torrent_series["ts"])
+            key = self.conn.execute(
+                "SELECT content_key FROM torrents WHERE hash = ?", (HASH_A,)
+            ).fetchone()[0]
+            content_series = queries.content_detail(self.conn, key, "all", NOW)["series"]
+            self.assertIn(middle, content_series["ts"])
+        finally:
+            with self.conn:
+                self.conn.execute(
+                    "DELETE FROM torrent_samples WHERE hash = ? AND ts = ?", (HASH_A, middle)
+                )
+
     def test_idle_torrent_gets_a_flat_line_on_short_ranges(self):
         # HASH_B did not change after its first sample, one hour before NOW.
         with self.conn:
